@@ -1,0 +1,15 @@
+# Wi-Fi passwords and API key
+secrets.yaml
+
+# ESPHome build output (also contains the secrets)
+.esphome/
+__pycache__/
+
+# Captured telegrams and logs contain the meter ID
+*.log
+*.bin
+
+# Test binary
+/tests/test_telegram_checker
+
+.DS_Store

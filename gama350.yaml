@@ -1,0 +1,92 @@
+# Elgama GAMA 350 from Stoen Operator, identifying itself as "/EGM5SM310".
+# The meter sends plain text telegrams, so no EK or AK is needed. See README.md.
+
+esphome:
+  name: p1-dongle-gama350
+  friendly_name: Universal P1 Port Dongle GAMA 350
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Hotspot that appears when the Wi-Fi connection fails
+  ap:
+    ssid: "p1-dongle-gama350"
+    password: !secret ap_password
+
+captive_portal:
+
+# 115200 baud, 8N1. The dongle inverts the data line in hardware, so there is
+# no `inverted: true` here. There is no TX pin: nothing is sent to the meter.
+uart:
+  id: uart_p1
+  baud_rate: 115200
+  rx_pin: GPIO1
+  rx_buffer_size: 1700
+
+# The dongle raises the meter's Data Request line through GPIO2. Keep it on:
+# the meter then sends a telegram every second.
+switch:
+  - platform: gpio
+    id: p1_data_request
+    pin: GPIO2
+    restore_mode: ALWAYS_ON
+    internal: true
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [ p1_crc_x25 ]
+
+# The meter uses a CRC-16/X-25 checksum, which `dsmr` does not know. This
+# component checks it, drops damaged telegrams and passes good ones on with a
+# standard DSMR checksum.
+p1_crc_x25:
+  id: p1_checked
+  uart_id: uart_p1
+  max_telegram_length: 1700
+
+dsmr:
+  uart_id: p1_checked
+  max_telegram_length: 1700
+  crc_check: true
+
+sensor:
+  - platform: dsmr
+    # "lux" is only ESPHome's name for the 1.8.0 / 2.8.0 totals.
+    energy_delivered_lux:
+      name: "Energy Import Total"
+    energy_delivered_tariff1:
+      name: "Energy Import Tariff 1"
+    energy_delivered_tariff2:
+      name: "Energy Import Tariff 2"
+    energy_returned_lux:
+      name: "Energy Export Total"
+    energy_returned_tariff1:
+      name: "Energy Export Tariff 1"
+    energy_returned_tariff2:
+      name: "Energy Export Tariff 2"
+    power_delivered:
+      name: "Power Import"
+    power_returned:
+      name: "Power Export"
+
+text_sensor:
+  - platform: dsmr
+    timestamp:
+      name: "Meter Timestamp"
