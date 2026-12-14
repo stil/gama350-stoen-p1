@@ -90,3 +90,20 @@ text_sensor:
   - platform: dsmr
     timestamp:
       name: "Meter Timestamp"
+      device_class: timestamp
+      filters:
+        # The meter sends YYMMDDhhmmss plus W (winter, UTC+1) or S (summer,
+        # UTC+2). Convert to ISO 8601, which Home Assistant shows as a time.
+        # Publish once a minute, to keep the history small.
+        - lambda: |-
+            static std::string last_minute;
+            const std::string raw(x.begin(), x.end());
+            if (raw.size() != 13 || raw.find_first_not_of("0123456789") != 12 ||
+                (raw[12] != 'W' && raw[12] != 'S'))
+              return {};
+            if (raw.substr(0, 10) == last_minute)
+              return {};
+            last_minute = raw.substr(0, 10);
+            return "20" + raw.substr(0, 2) + "-" + raw.substr(2, 2) + "-" + raw.substr(4, 2) +
+                   "T" + raw.substr(6, 2) + ":" + raw.substr(8, 2) + ":" + raw.substr(10, 2) +
+                   (raw[12] == 'S' ? "+02:00" : "+01:00");

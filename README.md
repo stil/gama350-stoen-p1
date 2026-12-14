@@ -73,6 +73,10 @@ An example with made-up values, shortened:
 
 There is no voltage or current, and no power per phase.
 
+The time is `YYMMDDhhmmss` plus `W` (winter, UTC+1) or `S` (summer, UTC+2). The
+firmware converts it to a normal timestamp and updates *Meter Timestamp* once a
+minute. All other sensors update every second.
+
 ## What was done
 
 **1. Started by expecting encryption.** Stoen's documentation says the data is
