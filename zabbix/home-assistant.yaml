@@ -1,0 +1,15 @@
+# Add to configuration.yaml in Home Assistant, then restart it.
+# Import the template and create the host in Zabbix first.
+
+zabbix:
+  host: 192.0.2.10              # your Zabbix server
+  path: /                       # or /zabbix/, wherever its web page is
+  publish_states_host: gama350  # the host name in Zabbix, exactly
+  include:
+    entity_globs:
+      - sensor.*gama*350*_power_import
+      - sensor.*gama*350*_power_export
+      - sensor.*gama*350*_energy_import_total
+      - sensor.*gama*350*_energy_import_tariff_1
+      - sensor.*gama*350*_energy_import_tariff_2
+      - sensor.*gama*350*_energy_export_total

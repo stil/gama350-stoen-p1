@@ -141,6 +141,72 @@ uvx esphome logs gama350.yaml
 
 Raw telegrams contain the meter's equipment ID. Remove it before sharing logs.
 
+## Zabbix
+
+Home Assistant can push power, energy totals and import tariffs 1 and 2 to
+Zabbix with its
+[Zabbix integration](https://www.home-assistant.io/integrations/zabbix/). The
+dongle needs no changes. Do the steps in this order:
+
+1. **Import the template.** In Zabbix, import
+   [`zabbix/gama350-template.yaml`](zabbix/gama350-template.yaml) (Zabbix 6.0 or
+   later).
+2. **Create a host** named `gama350` and link the template *Elgama GAMA 350 via
+   Home Assistant*. It needs no interface.
+3. **Configure Home Assistant.** Add
+   [`zabbix/home-assistant.yaml`](zabbix/home-assistant.yaml) to
+   `configuration.yaml`, set your server's address and path, and restart. Home
+   Assistant must reach the Zabbix web page and port 10051.
+
+4. **Install the modified integration** (recommended). Home Assistant sends values
+   in batches without saying when each was measured, so Zabbix stores them with
+   the arrival time, up to a minute or two late, and charts show gaps. Copy
+   [`zabbix/custom_components/zabbix`](zabbix/custom_components/zabbix) to
+   `custom_components/zabbix` next to `configuration.yaml` and restart. It is the
+   integration from Home Assistant 2026.12.2 (Apache License 2.0) with the time
+   added to each value. Delete the folder to go back to the built-in version.
+
+The sensors are found automatically, by entity IDs that contain `gama350` or
+`gama_350`. Keep these points in mind:
+
+- Leave the units in Home Assistant at kW and kWh. The template converts power
+  to W, so a changed unit gives wrong values in Zabbix.
+- Only changes are sent. A total that stays at zero may have no data until Home
+  Assistant restarts again or the value changes.
+- Zabbix raises an alert if the imported energy does not change for 10 minutes.
+  It watches energy, not power, because energy keeps rising even at a constant
+  load: by 1 Wh every 36 seconds at 100 W. Below an average of 6 W, or while
+  solar panels cover the whole load, the alert can be false. Change the time
+  with the macro `{$GAMA350.NODATA}`.
+- Every reading is kept for 10 years. Power changes almost every second, so
+  allow up to about 3 GB of database space per year. To keep less, lower
+  `{$GAMA350.HISTORY}`; hourly trends stay for 10 years.
+
+### Energy per day and per hour
+
+The template also calculates imported energy in kWh:
+
+| Item | Calculated |
+|---|---|
+| Energy import today | Every minute, since midnight |
+| Energy import per hour | 5 minutes after each hour, for the hour before |
+| Energy import per day | At 00:05, for the day before |
+
+The 5 minutes leave time for late readings. Days follow the time zone of the
+Zabbix server, so set it to `Europe/Warsaw`. After updating an already imported
+template, restart Home Assistant once so that Zabbix creates the new items.
+
+To draw bars, add a *Graph* widget with **Draw** set to *Bar*, **Aggregation
+function** to *last* and the left Y axis **Min** to `0`, then:
+
+| Chart | Aggregation interval | Time shift |
+|---|---|---|
+| Per day | `1d` | none |
+| Per hour | `1h` | `1h` |
+
+These settings put each bar on the day or hour it describes (daily bars checked
+for Polish time only).
+
 ## Tests
 
 The checksum code is plain C++ and can be tested without the dongle:

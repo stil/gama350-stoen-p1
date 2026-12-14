@@ -1,0 +1,142 @@
+zabbix_export:
+  version: '6.0'
+  date: '2026-12-14T17:00:00Z'
+  groups:
+    - uuid: 0ce21db4afda43fc9f7b8534041ce651
+      name: Templates/Energy
+  templates:
+    - uuid: 05ba3f88dd714f3bab4519f1951effae
+      template: 'Elgama GAMA 350 via Home Assistant'
+      name: 'Elgama GAMA 350 via Home Assistant'
+      description: 'Power and energy of an Elgama GAMA 350 meter, pushed by the Zabbix integration of Home Assistant. The Zabbix host name must equal publish_states_host in Home Assistant.'
+      groups:
+        - name: Templates/Energy
+      discovery_rules:
+        - uuid: 661c4a0db9d247a8bd5895ab9bf637b7
+          name: 'GAMA 350 sensors'
+          type: TRAP
+          key: homeassistant.floats_discovery
+          delay: '0'
+          lifetime: 30d
+          description: 'Home Assistant sends its list of numeric entities after it starts. Keeps the power, the energy totals and the two import tariffs of the meter.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var metrics = {
+                      power_import: ['Power import', 'W', '1000'],
+                      power_export: ['Power export', 'W', '1000'],
+                      energy_import_total: ['Energy import total', '!kWh', '1'],
+                      energy_import_tariff_1: ['Energy import tariff 1', '!kWh', '1'],
+                      energy_import_tariff_2: ['Energy import tariff 2', '!kWh', '1'],
+                      energy_export_total: ['Energy export total', '!kWh', '1']
+                  };
+                  var result = [];
+                  JSON.parse(value).forEach(function (row) {
+                      var key = row['{#KEY}'];
+                      var match = /^sensor\..*gama_?350.*_(power_import|power_export|energy_import_total|energy_import_tariff_1|energy_import_tariff_2|energy_export_total)$/.exec(key);
+                      if (match) {
+                          var metric = metrics[match[1]];
+                          result.push({
+                              '{#KEY}': key,
+                              '{#METRIC}': match[1],
+                              '{#NAME}': metric[0],
+                              '{#UNITS}': metric[1],
+                              '{#FACTOR}': metric[2]
+                          });
+                      }
+                  });
+                  return JSON.stringify(result);
+          item_prototypes:
+            - uuid: a0dcbd57dcd94d1cbb98b5bdb0046723
+              name: 'GAMA 350: {#NAME}'
+              type: TRAP
+              key: 'homeassistant.float[{#KEY}]'
+              delay: '0'
+              history: '{$GAMA350.HISTORY}'
+              trends: 3650d
+              value_type: FLOAT
+              units: '{#UNITS}'
+              description: 'From {#KEY}. Home Assistant must show power in kW and energy in kWh, the original units.'
+              preprocessing:
+                - type: MULTIPLIER
+                  parameters:
+                    - '{#FACTOR}'
+              tags:
+                - tag: component
+                  value: energy
+              trigger_prototypes:
+                - uuid: d0617091bd1e49f8802ab3d9bb18331d
+                  expression: 'nodata(/Elgama GAMA 350 via Home Assistant/homeassistant.float[{#KEY}],{$GAMA350.NODATA})=1'
+                  name: 'GAMA 350: No new meter readings'
+                  discover: NO_DISCOVER
+                  priority: AVERAGE
+                  description: 'The imported energy has not changed for {$GAMA350.NODATA}. The meter, the dongle, Home Assistant or the connection to Zabbix may be down. Home Assistant sends only changes, but this total keeps rising even at constant power: every 36 seconds at 100 W.'
+            - uuid: 41d6274a1cc240eb8cb67949da74f8b6
+              name: 'GAMA 350: Energy import today'
+              type: CALCULATED
+              key: 'gama350.import.today[{#KEY}]'
+              history: 90d
+              trends: '0'
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              params: 'last(//homeassistant.float[{#KEY}])-last(//homeassistant.float[{#KEY}],#1:now/d)'
+              description: 'Energy imported since midnight, in the time zone of the Zabbix server.'
+              tags:
+                - tag: component
+                  value: energy
+            - uuid: 1f64d24b6734464a94af35ac5b36bd82
+              name: 'GAMA 350: Energy import per hour'
+              type: CALCULATED
+              key: 'gama350.import.hourly[{#KEY}]'
+              delay: '0;m5'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              params: 'last(//homeassistant.float[{#KEY}],#1:now/h)-last(//homeassistant.float[{#KEY}],#1:now/h-1h)'
+              description: 'Energy imported in the previous full hour. Calculated 5 minutes after the hour, because Home Assistant can send readings late.'
+              tags:
+                - tag: component
+                  value: energy
+            - uuid: 9998bc78ef0944da8403e53a3aa69861
+              name: 'GAMA 350: Energy import per day'
+              type: CALCULATED
+              key: 'gama350.import.daily[{#KEY}]'
+              delay: '0;h0m5'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              params: 'last(//homeassistant.float[{#KEY}],#1:now/d)-last(//homeassistant.float[{#KEY}],#1:now/d-1d)'
+              description: 'Energy imported on the previous day, in the time zone of the Zabbix server. Calculated at 00:05, because Home Assistant can send readings late.'
+              tags:
+                - tag: component
+                  value: energy
+          overrides:
+            - name: 'Alert and usage on energy import only'
+              step: '1'
+              filter:
+                conditions:
+                  - macro: '{#METRIC}'
+                    value: ^energy_import_total$
+                    formulaid: A
+              operations:
+                - operationobject: TRIGGER_PROTOTYPE
+                  operator: REGEXP
+                  value: .*
+                  discover: DISCOVER
+                - operationobject: ITEM_PROTOTYPE
+                  operator: REGEXP
+                  value: '^GAMA 350: Energy import (today|per hour|per day)$'
+                  discover: DISCOVER
+      macros:
+        - macro: '{$GAMA350.HISTORY}'
+          value: 3650d
+          description: 'How long to keep every reading, 10 years. Up to about 3 GB per year. Hourly trends are also kept for 10 years.'
+        - macro: '{$GAMA350.NODATA}'
+          value: 10m
+          description: 'Alert when the imported energy has not changed for this long. 10m needs an average load above 6 W, 5m above 12 W.'
