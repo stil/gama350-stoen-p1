@@ -47,7 +47,7 @@ Home Assistant, copy `gama350.yaml` and the `components` folder together.
 
 ## What this meter sends
 
-| | |
+| Property | Value |
 |---|---|
 | Serial settings | 115200 baud, 8N1; the dongle inverts the line in hardware |
 | Interval | One telegram per second while Data Request is high |
@@ -94,7 +94,7 @@ without third-party code, but only with its checksum check turned off.
 checksum. Trying common CRC-16 variants on 76 captured telegrams gave one that
 matched all of them:
 
-| | This meter | Standard DSMR |
+| Property | This meter | Standard DSMR |
 |---|---|---|
 | Algorithm | CRC-16/X-25 | CRC-16/ARC |
 | Polynomial | `0x1021` | `0x8005` |
