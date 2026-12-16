@@ -72,50 +72,409 @@ zabbix_export:
                   discover: NO_DISCOVER
                   priority: AVERAGE
                   description: 'The imported energy has not changed for {$GAMA350.NODATA}. The meter, the dongle, Home Assistant or the connection to Zabbix may be down. Home Assistant sends only changes, but this total keeps rising even at constant power: every 36 seconds at 100 W.'
+            - uuid: 6db8022dba5f488a921bdd6cab60e94b
+              name: 'GAMA 350: Energy import hourly reading'
+              type: CALCULATED
+              key: 'gama350.import.register[{#KEY}]'
+              delay: '0;m5'
+              history: 7d
+              trends: '0'
+              discover: NO_DISCOVER
+              value_type: TEXT
+              params: 'concat(now(),",",last(//homeassistant.float[{#KEY}],#1:now/h))'
+              description: 'UTC time and the total at the last full hour. Used by the calculation of days and tariff zones, which needs 26 of these readings before it starts.'
+              tags:
+                - tag: component
+                  value: energy
+            - uuid: 9bc6e7f453444dfd9e29ac70bb5d22a8
+              name: 'GAMA 350: Energy import calculation'
+              type: CALCULATED
+              key: 'gama350.import.calc[{#KEY}]'
+              delay: '0;m/1'
+              history: '0'
+              trends: '0'
+              discover: NO_DISCOVER
+              value_type: TEXT
+              params: 'concat(now(),",",last(//homeassistant.float[{#KEY}]),",",last(//homeassistant.float[{#KEY}],#1:now/h),",",last(//gama350.import.register[{#KEY}],#1),",",last(//gama350.import.register[{#KEY}],#2),",",last(//gama350.import.register[{#KEY}],#3),",",last(//gama350.import.register[{#KEY}],#4),",",last(//gama350.import.register[{#KEY}],#5),",",last(//gama350.import.register[{#KEY}],#6),",",last(//gama350.import.register[{#KEY}],#7),",",last(//gama350.import.register[{#KEY}],#8),",",last(//gama350.import.register[{#KEY}],#9),",",last(//gama350.import.register[{#KEY}],#10),",",last(//gama350.import.register[{#KEY}],#11),",",last(//gama350.import.register[{#KEY}],#12),",",last(//gama350.import.register[{#KEY}],#13),",",last(//gama350.import.register[{#KEY}],#14),",",last(//gama350.import.register[{#KEY}],#15),",",last(//gama350.import.register[{#KEY}],#16),",",last(//gama350.import.register[{#KEY}],#17),",",last(//gama350.import.register[{#KEY}],#18),",",last(//gama350.import.register[{#KEY}],#19),",",last(//gama350.import.register[{#KEY}],#20),",",last(//gama350.import.register[{#KEY}],#21),",",last(//gama350.import.register[{#KEY}],#22),",",last(//gama350.import.register[{#KEY}],#23),",",last(//gama350.import.register[{#KEY}],#24),",",last(//gama350.import.register[{#KEY}],#25),",",last(//gama350.import.register[{#KEY}],#26))'
+              description: 'Calculates the energy of today, of the previous day and of the tariff zones for the items that depend on it. Works in Polish time, whatever the time zone of the Zabbix server. Stores nothing itself.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      // value: UTC time, the register now, the register at the last full hour,
+                      // then the saved hourly readings, newest first, each as UTC time and register.
+                      // UTC is used because time shifts in Zabbix formulas follow the clock of the server.
+                      var v = value.split(',').map(Number);
+                      var HOUR = 3600, DAY = 86400;
+                      var now = v[0], lastHour = Math.floor(now / HOUR) * HOUR;
+                      var saved = [[lastHour, v[2]]];
+                      for (var n = 3; n < v.length; n += 2) {
+                          saved.push([Math.floor(v[n] / HOUR) * HOUR, v[n + 1]]);
+                      }
+                      // The register at a full hour. If that reading is missing, the one before it.
+                      function register(utc) {
+                          for (var n = 0; n < saved.length; n++) {
+                              if (saved[n][0] <= utc) {
+                                  return saved[n][1];
+                              }
+                          }
+                          throw 'No reading old enough';
+                      }
+                      // Polish time: UTC+2 from the last Sunday of March to the last
+                      // Sunday of October, changing at 01:00 UTC. Otherwise UTC+1.
+                      function lastSunday(year, month) {
+                          var end = new Date(Date.UTC(year, month + 1, 0));
+                          return end.getTime() / 1000 - end.getUTCDay() * DAY;
+                      }
+                      function polish(utc) {
+                          var year = new Date(utc * 1000).getUTCFullYear();
+                          var summer = utc >= lastSunday(year, 2) + HOUR && utc < lastSunday(year, 9) + HOUR;
+                          return new Date((utc + (summer ? 2 : 1) * HOUR) * 1000);
+                      }
+                      function round(kwh) {
+                          return Math.round(kwh * 1000) / 1000;
+                      }
+
+                      // Today: go back to the hour that starts at 00:00
+                      var k = 0;
+                      while (polish(lastHour - k * HOUR).getUTCHours() !== 0) {
+                          k++;
+                      }
+                      var result = {today: round(v[1] - register(lastHour - k * HOUR))};
+
+                      // The day before: once, at 00:05
+                      var local = polish(now);
+                      if (local.getUTCHours() !== 0 || local.getUTCMinutes() !== 5) {
+                          return JSON.stringify(result);
+                      }
+
+                      // Day type. UTC is used here only for counting days.
+                      var day = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - DAY * 1000);
+                      var y = day.getUTCFullYear(), month = day.getUTCMonth() + 1;
+                      // Fixed holidays as MMDD. 24 December is a holiday since 2025.
+                      var fixed = [101, 106, 501, 503, 815, 1101, 1111, 1224, 1225, 1226];
+                      // Easter Sunday, Gregorian calendar
+                      var a = y % 19, b = Math.floor(y / 100), c = y % 100;
+                      var h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+                      var l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+                      var m = Math.floor((a + 11 * h + 22 * l) / 451);
+                      var md = h + l - 7 * m + 114;
+                      var sinceEaster = (day.getTime() - Date.UTC(y, Math.floor(md / 31) - 1, md % 31 + 1)) / (DAY * 1000);
+                      // 1 is Easter Monday, 60 is Corpus Christi
+                      var workday = day.getUTCDay() % 6 !== 0 && fixed.indexOf(month * 100 + day.getUTCDate()) === -1 &&
+                          sinceEaster !== 1 && sinceEaster !== 60;
+                      var summerHours = month >= 4 && month <= 9;
+
+                      // Stoen Operator tariff, sections 2.2.5 to 2.2.10. Hours of Polish time.
+                      var zones = {
+                          g12_day: function (h) { return h >= 6 && h < 13 || h >= 15 && h < 22; },
+                          g12w_peak: function (h) { return workday && h >= 6 && h < 22; },
+                          g12as_day: function (h) { return h >= 6 && h < 22; },
+                          g12eko_other: function (h) {
+                              return summerHours ? h < 4 || h >= 6 && h < 9 || h >= 17 : h >= 6 && h < 11 || h >= 13 && h < 22;
+                          }
+                      };
+                      var cheaper = {g12_day: 'g12_night', g12w_peak: 'g12w_offpeak', g12as_day: 'g12as_night', g12eko_other: 'g12eko_recommended'};
+                      var sums = {total: 0}, name;
+                      for (name in zones) {
+                          sums[name] = 0;
+                          sums[cheaper[name]] = 0;
+                      }
+                      // Add up the 23, 24 or 25 hours of the day
+                      for (var i = 1; i <= 25; i++) {
+                          var start = polish(lastHour - i * HOUR);
+                          if (start.getUTCDate() !== day.getUTCDate()) {
+                              break;
+                          }
+                          var used = register(lastHour - (i - 1) * HOUR) - register(lastHour - i * HOUR);
+                          sums.total += used;
+                          for (name in zones) {
+                              sums[zones[name](start.getUTCHours()) ? name : cheaper[name]] += used;
+                          }
+                      }
+                      for (name in sums) {
+                          sums[name] = round(sums[name]);
+                      }
+                      result.day = sums;
+                      return JSON.stringify(result);
+              tags:
+                - tag: component
+                  value: energy
             - uuid: 41d6274a1cc240eb8cb67949da74f8b6
               name: 'GAMA 350: Energy import today'
-              type: CALCULATED
+              type: DEPENDENT
               key: 'gama350.import.today[{#KEY}]'
+              delay: '0'
               history: 90d
               trends: '0'
               discover: NO_DISCOVER
               value_type: FLOAT
               units: '!kWh'
-              params: 'last(//homeassistant.float[{#KEY}])-last(//homeassistant.float[{#KEY}],#1:now/d)'
-              description: 'Energy imported since midnight, in the time zone of the Zabbix server.'
+              description: 'Energy imported since midnight, Polish time.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.today
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+            - uuid: 32a26d85ca1f40989d8584e8a67ed7d9
+              name: 'GAMA 350: Energy import hour calculation'
+              type: CALCULATED
+              key: 'gama350.import.hourcalc[{#KEY}]'
+              delay: '0;m5'
+              history: '0'
+              trends: '0'
+              discover: NO_DISCOVER
+              value_type: TEXT
+              params: 'concat(now(),",",last(//homeassistant.float[{#KEY}],#1:now/h),",",last(//gama350.import.register[{#KEY}],#1),",",last(//gama350.import.register[{#KEY}],#2))'
+              description: 'Calculates the energy of the previous full hour for the item that depends on it. Needs two hourly readings. Skips the hour if the reading before it is missing. Stores nothing itself.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      // value: UTC time, the register at the last full hour, then the two newest
+                      // saved readings, each as UTC time and register.
+                      var v = value.split(',').map(Number);
+                      var hour = Math.floor(v[0] / 3600);
+                      for (var n = 2; n < v.length; n += 2) {
+                          if (Math.floor(v[n] / 3600) === hour - 1) {
+                              return JSON.stringify({hour: Math.round((v[1] - v[n + 1]) * 1000) / 1000});
+                          }
+                      }
+                      // The reading of the hour before is missing: no value for this hour
+                      return '{}';
               tags:
                 - tag: component
                   value: energy
             - uuid: 1f64d24b6734464a94af35ac5b36bd82
               name: 'GAMA 350: Energy import per hour'
-              type: CALCULATED
+              type: DEPENDENT
               key: 'gama350.import.hourly[{#KEY}]'
-              delay: '0;m5'
+              delay: '0'
               history: 3650d
               trends: 3650d
               discover: NO_DISCOVER
               value_type: FLOAT
               units: '!kWh'
-              params: 'last(//homeassistant.float[{#KEY}],#1:now/h)-last(//homeassistant.float[{#KEY}],#1:now/h-1h)'
               description: 'Energy imported in the previous full hour. Calculated 5 minutes after the hour, because Home Assistant can send readings late.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.hour
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.hourcalc[{#KEY}]'
               tags:
                 - tag: component
                   value: energy
             - uuid: 9998bc78ef0944da8403e53a3aa69861
               name: 'GAMA 350: Energy import per day'
-              type: CALCULATED
+              type: DEPENDENT
               key: 'gama350.import.daily[{#KEY}]'
-              delay: '0;h0m5'
+              delay: '0'
               history: 3650d
               trends: 3650d
               discover: NO_DISCOVER
               value_type: FLOAT
               units: '!kWh'
-              params: 'last(//homeassistant.float[{#KEY}],#1:now/d)-last(//homeassistant.float[{#KEY}],#1:now/d-1d)'
-              description: 'Energy imported on the previous day, in the time zone of the Zabbix server. Calculated at 00:05, because Home Assistant can send readings late.'
+              description: 'Energy imported on the previous day, Polish time. Calculated at 00:05 Polish time, because Home Assistant can send readings late.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.total
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
               tags:
                 - tag: component
                   value: energy
+            - uuid: f39ed4cd2d484482bdebd217b102a6cb
+              name: 'GAMA 350: G12 day zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12.day[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 6:00-13:00 and 15:00-22:00, every day.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12_day
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12
+            - uuid: 3be2de8f835546a5bd39195a5468a8f9
+              name: 'GAMA 350: G12 night zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12.night[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 13:00-15:00 and 22:00-6:00, every day.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12_night
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12
+            - uuid: 486c811ba9f140e8987f9fd74f8c8014
+              name: 'GAMA 350: G12w peak zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12w.peak[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 6:00-22:00, Monday to Friday, except public holidays.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12w_peak
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12w
+            - uuid: 8f68940a8aa14541ace6414a316106ed
+              name: 'GAMA 350: G12w off-peak zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12w.offpeak[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 22:00-6:00, and all day on Saturdays, Sundays and public holidays.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12w_offpeak
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12w
+            - uuid: fd5021697b614d5c8cfbd2d03090b339
+              name: 'GAMA 350: G12as day zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12as.day[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 6:00-22:00, every day.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12as_day
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12as
+            - uuid: c12f8c347bb843e0ad221ea95a177482
+              name: 'GAMA 350: G12as night zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12as.night[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: 22:00-6:00, every day.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12as_night
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12as
+            - uuid: c0b333411ae845659b3055c74629eb86
+              name: 'GAMA 350: G12eko recommended zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12eko.recommended[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: October to March: 22:00-6:00 and 11:00-13:00. April to September: 4:00-6:00 and 9:00-17:00.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12eko_recommended
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12eko
+            - uuid: 2171580778364e62b18bff1ad5e63491
+              name: 'GAMA 350: G12eko other zone per day'
+              type: DEPENDENT
+              key: 'gama350.zone.g12eko.other[{#KEY}]'
+              delay: '0'
+              history: 3650d
+              trends: 3650d
+              discover: NO_DISCOVER
+              value_type: FLOAT
+              units: '!kWh'
+              description: 'Energy imported on the previous day in this zone of the Stoen Operator tariff: October to March: 6:00-11:00 and 13:00-22:00. April to September: 6:00-9:00 and 17:00-4:00.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.day.g12eko_other
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'gama350.import.calc[{#KEY}]'
+              tags:
+                - tag: component
+                  value: energy
+                - tag: tariff
+                  value: G12eko
           overrides:
             - name: 'Alert and usage on energy import only'
               step: '1'
@@ -131,7 +490,7 @@ zabbix_export:
                   discover: DISCOVER
                 - operationobject: ITEM_PROTOTYPE
                   operator: REGEXP
-                  value: '^GAMA 350: Energy import (today|per hour|per day)$'
+                  value: '^GAMA 350: (Energy import (hourly reading|hour calculation|calculation|today|per hour|per day)|G12.* zone per day)$'
                   discover: DISCOVER
       macros:
         - macro: '{$GAMA350.HISTORY}'

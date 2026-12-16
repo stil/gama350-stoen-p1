@@ -192,9 +192,15 @@ The template also calculates imported energy in kWh:
 | Energy import per hour | 5 minutes after each hour, for the hour before |
 | Energy import per day | At 00:05, for the day before |
 
-The 5 minutes leave time for late readings. Days follow the time zone of the
-Zabbix server, so set it to `Europe/Warsaw`. After updating an already imported
-template, restart Home Assistant once so that Zabbix creates the new items.
+The 5 minutes leave time for late readings. All times are Polish time, with
+summer time, whatever the time zone of the Zabbix server. (Server time zones that
+are not a whole number of hours from UTC, such as India, are not supported.)
+
+Zabbix saves the total once an hour and calculates from those readings. *Per hour*
+needs two of them, so it starts within about two hours after you import the
+template. The other items need 26 and start about a day after. After
+updating an already imported template, restart Home Assistant once so that Zabbix
+creates the new items.
 
 To draw bars, add a *Graph* widget with **Draw** set to *Bar*, **Aggregation
 function** to *last* and the left Y axis **Min** to `0`, then:
@@ -206,6 +212,31 @@ function** to *last* and the left Y axis **Min** to `0`, then:
 
 These settings put each bar on the day or hour it describes (daily bars checked
 for Polish time only).
+
+### Energy per Stoen tariff zone
+
+Every day at 00:05 the template splits the energy imported on the day before
+into the zones of each Stoen household tariff. This shows how your use would
+divide under each tariff, whichever one you have. G11 has a single zone, so it
+equals *Energy import per day*.
+
+| Tariff | Cheaper zone | Other zone |
+|---|---|---|
+| G12 | Night: 13:00–15:00 and 22:00–6:00 | Day: 6:00–13:00 and 15:00–22:00 |
+| G12w | Off-peak: Monday to Friday 22:00–6:00; all day on Saturdays, Sundays and public holidays | Peak: Monday to Friday 6:00–22:00 |
+| G12as | Night: 22:00–6:00 | Day: 6:00–22:00 |
+| G12eko, October to March | Recommended: 22:00–6:00 and 11:00–13:00 | 6:00–11:00 and 13:00–22:00 |
+| G12eko, April to September | Recommended: 4:00–6:00 and 9:00–17:00 | 6:00–9:00 and 17:00–4:00 |
+
+The hours come from sections 2.2.5 to 2.2.10 of the
+[Stoen Operator tariff of 25 February 2026](https://www.stoen.pl/files/2026-03/stoen-taryfa-dystrybucji-calosc-25.02.2026-v2.pdf).
+Check them when a new tariff comes out. Polish public holidays are calculated,
+including Easter Monday and Corpus Christi, and 24 December.
+
+The zones follow Polish time, summer and winter. Section 2.2.11 also allows a
+meter clock that stays on winter time all year. With such a meter, the billed
+zones start one hour later by local time in summer, and these items differ from
+the bill.
 
 ## Tests
 
